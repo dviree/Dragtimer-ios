@@ -2,3 +2,6 @@ Payload/
 *.ipa
 .DS_Store
 !downloads/Dragtimer.ipa
+
+Generated/
+Dragtimer.xcodeproj/xcuserdata/

@@ -5,26 +5,21 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 xcrun swiftc -swift-version 5 Shared/WorkoutTimeline.swift Tests/TimelineTests.swift -o "$work/timeline-tests"
 "$work/timeline-tests"
-sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
-target=arm64-apple-ios16.2
+mkdir -p Generated
+python3 scripts/generate-cues.py Generated/WorkoutCues.wav
+python3 scripts/generate-project.py
+xcodebuild -project Dragtimer.xcodeproj -scheme Dragtimer -configuration Release \
+  -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$work/derived" \
+  CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
 app=Payload/Dragtimer.app
-extension="$app/PlugIns/DragtimerLive.appex"
 rm -rf "$app"
 rm -f Dragtimer.ipa
-mkdir -p "$extension"
-cp Info.plist Icon*.png "$app/"
-cp LiveActivity/Info.plist "$extension/Info.plist"
-python3 scripts/generate-cues.py "$app/WorkoutCues.wav"
-
-xcrun --sdk iphoneos swiftc -swift-version 5 -target "$target" -sdk "$sdk" -O -parse-as-library \
-  -module-name Dragtimer Shared/WorkoutTimeline.swift Shared/WorkoutAttributes.swift App/*.swift \
-  -framework SwiftUI -framework UIKit -framework ActivityKit -framework AVFoundation -framework UserNotifications \
-  -o "$app/Dragtimer"
-xcrun --sdk iphoneos swiftc -swift-version 5 -target "$target" -sdk "$sdk" -O -parse-as-library -application-extension \
-  -module-name DragtimerLive Shared/WorkoutTimeline.swift Shared/WorkoutAttributes.swift LiveActivity/DragtimerLive.swift \
-  -framework SwiftUI -framework WidgetKit -framework ActivityKit \
-  -o "$extension/DragtimerLive"
-
+mkdir -p Payload
+ditto "$work/derived/Build/Products/Release-iphoneos/Dragtimer.app" "$app"
+extension="$app/PlugIns/DragtimerLive.appex"
+test -x "$extension/DragtimerLive"
+# Verify Xcode has generated the widget registration metadata and packaged it correctly.
+plutil -p "$extension/Info.plist"
 codesign --force --sign - --timestamp=none "$extension"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict --verbose=2 "$app"

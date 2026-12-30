@@ -35,6 +35,7 @@ struct DragtimerApp: App {
 @MainActor
 struct WorkoutScreen: View {
     @ObservedObject var model: WorkoutModel
+    @State private var showLiveDiagnostics = false
     private let teal = Color(red: 0.08, green: 0.38, blue: 0.34)
     private let amber = Color(red: 0.64, green: 0.34, blue: 0.12)
     private let ink = Color(red: 0.11, green: 0.18, blue: 0.17)
@@ -53,11 +54,30 @@ struct WorkoutScreen: View {
             let diameter = max(120, min(geo.size.width * 0.69, geo.size.height * 0.40, geo.size.height - 310))
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Dragtimer").font(.title2.bold()).foregroundStyle(ink)
+                    HStack {
+                        Text("Dragtimer").font(.title2.bold()).foregroundStyle(ink)
+                        Spacer()
+                        Button { showLiveDiagnostics = true } label: {
+                            Image(systemName: "info.circle")
+                                .font(.title3)
+                                .foregroundStyle(teal)
+                                .accessibilityLabel("Live Activity-status")
+                        }
+                        .buttonStyle(.plain)
+                    }
                     Text(model.frame.step).font(.caption.weight(.semibold)).foregroundStyle(teal)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 25)
+                .padding(.bottom, 14)
+                Button { showLiveDiagnostics = true } label: {
+                    Label(model.liveStatus, systemImage: model.liveStatusOK ? "checkmark.circle.fill" : "exclamationmark.circle")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(model.liveStatusOK ? teal : amber)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 10)
 
                 Text(model.frame.phase.title)
                     .font(.largeTitle.bold())
@@ -135,5 +155,26 @@ struct WorkoutScreen: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .background(background.ignoresSafeArea())
+        .sheet(isPresented: $showLiveDiagnostics) {
+            NavigationStack {
+                List {
+                    Section("Live Activity") {
+                        Text(model.liveStatus).font(.headline)
+                        Text(model.liveDetail)
+                        LabeledContent("Tillåten i iOS", value: model.liveAllowed ? "Ja" : "Nej")
+                        LabeledContent("Widgettillägg", value: model.installedWidgetIDs.isEmpty ? "Saknas" : "Installerat")
+                        ForEach(model.installedWidgetIDs, id: \.self) { Text($0).font(.caption) }
+                        LabeledContent("App-ID", value: Bundle.main.bundleIdentifier ?? "Okänt")
+                    }
+                    Section {
+                        Button("Öppna iOS-inställningar") { model.openAppSettings() }
+                    } footer: {
+                        Text("Live Activity ska visas på låsskärmen eller i Dynamic Island när ett pass pågår. Behåll appens widgettillägg vid installation.")
+                    }
+                }
+                .navigationTitle("Live Activity")
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Klar") { showLiveDiagnostics = false } } }
+            }
+        }
     }
 }

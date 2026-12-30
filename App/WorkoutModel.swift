@@ -1,6 +1,7 @@
 import ActivityKit
 import AVFoundation
 import Foundation
+import OSLog
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -11,6 +12,12 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var muted = UserDefaults.standard.bool(forKey: "muted")
     @Published private(set) var reminderText = "09:00 · 13:00 · 19:00"
     @Published private(set) var remindersDenied = false
+    @Published private(set) var liveStatus = "Live Activity"
+    @Published private(set) var liveDetail = "Ingen aktivitet har begärts ännu."
+    @Published private(set) var liveStatusOK = false
+    private let liveLogger = Logger(subsystem: "se.dviree.dragtimer", category: "LiveActivity")
+    private var liveStateObserver: Task<Void, Never>?
+    private var diagnosticSmokeStarted = false
 
     private var startDate: Date?
     private var timer: Timer?
@@ -27,6 +34,40 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     var running: Bool { startDate != nil }
 
+    var installedWidgetIDs: [String] {
+        guard let directory = Bundle.main.builtInPlugInsURL,
+              let urls = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        else { return [] }
+        return urls.filter { $0.pathExtension == "appex" }.compactMap { url in
+            guard let bundle = Bundle(url: url),
+                  let info = bundle.infoDictionary,
+                  let extensionInfo = info["NSExtension"] as? [String: Any],
+                  extensionInfo["NSExtensionPointIdentifier"] as? String == "com.apple.widgetkit-extension"
+            else { return nil }
+            return bundle.bundleIdentifier
+        }
+    }
+
+    var liveAllowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
+
+    private func refreshLiveAvailability() {
+        if installedWidgetIDs.isEmpty {
+            liveStatusOK = false
+            liveStatus = "Live Activity-tillägg saknas"
+        } else if !liveAllowed {
+            liveStatusOK = false
+            liveStatus = "Live Activity är avstängd"
+        } else if !running {
+            liveStatusOK = true
+            liveStatus = "Live Activity redo"
+        }
+    }
+
+    func openAppSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+    }
+
+
     func sceneChanged(_ phase: ScenePhase) {
         switch phase {
         case .active:
@@ -42,6 +83,20 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 tick()
                 if running && !muted && player?.isPlaying != true { startAudio() }
             }
+            refreshLiveAvailability()
+            if running && activity == nil { startLiveActivity() }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--live-smoke") {
+                if !diagnosticSmokeStarted {
+                    diagnosticSmokeStarted = true
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        if !running { start() }
+                    }
+                }
+                return
+            }
+            #endif
             Task { await refreshReminders(prompt: true) }
         case .background:
             isBackground = true
@@ -79,9 +134,9 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         frame = WorkoutTimeline.frame(at: 0)
         UIApplication.shared.isIdleTimerDisabled = true
         beginBackgroundAllowance()
+        startLiveActivity()
         startAudio()
         announce(frame.phase)
-        startLiveActivity()
         scheduleTimer(interval: 0.05)
     }
 
@@ -179,6 +234,12 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         frame = WorkoutTimeline.frame(at: completed ? WorkoutTimeline.duration : -1)
         let finishingActivities = Activity<WorkoutAttributes>.activities
         activity = nil
+        liveStateObserver?.cancel()
+        liveStateObserver = nil
+        if !finishingActivities.isEmpty {
+            liveDetail += "\nAktiviteten avslutades."
+        }
+        refreshLiveAvailability()
         liveUpdate?.cancel()
         liveUpdate = nil
         let token = backgroundTask
@@ -203,14 +264,47 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func startLiveActivity() {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled,
-              let content = activityContent() else { return }
+        guard activity == nil, let content = activityContent() else { return }
+        guard !installedWidgetIDs.isEmpty else {
+            liveStatusOK = false
+            liveStatus = "Live Activity-tillägg saknas"
+            liveDetail = "Ingen WidgetKit-extension finns i den installerade appen."
+            liveLogger.error("No installed WidgetKit extension")
+            return
+        }
+        guard liveAllowed else {
+            liveStatusOK = false
+            liveStatus = "Live Activity är avstängd"
+            liveDetail = "ActivityAuthorizationInfo.areActivitiesEnabled = false. Tillåt liveaktiviteter i iOS-inställningarna."
+            liveLogger.error("Live Activities are disabled")
+            return
+        }
         do {
-            activity = try Activity.request(attributes: WorkoutAttributes(name: "Dragtimer"),
+            let item = try Activity.request(attributes: WorkoutAttributes(name: "Dragtimer"),
                                             content: content, pushType: nil)
+            activity = item
+            liveStatus = "Live Activity startad"
+            liveStatusOK = true
+            liveDetail = "ActivityKit skapade en aktivitet. Status: \(String(describing: item.activityState))"
+            liveLogger.notice("ActivityKit request succeeded: \(item.id, privacy: .public)")
+            liveStateObserver?.cancel()
+            liveStateObserver = Task { [weak self] in
+                for await state in item.activityStateUpdates {
+                    guard !Task.isCancelled, let self else { return }
+                    self.liveDetail = "ActivityKit-status: \(String(describing: state))"
+                    self.liveLogger.notice("Activity state: \(String(describing: state), privacy: .public)")
+                    if state == .dismissed || state == .ended {
+                        self.liveStatus = "Live Activity avslutad"
+                        self.liveStatusOK = false
+                    }
+                }
+            }
         } catch {
-            // A disabled or system-denied activity must not interrupt training.
-            print("Live Activity unavailable: \(error)")
+            let failure = error as NSError
+            liveStatusOK = false
+            liveStatus = "Live Activity kunde inte starta"
+            liveDetail = "\(failure.localizedDescription) (\(failure.domain), \(failure.code))"
+            liveLogger.error("Activity request failed: \(self.liveDetail, privacy: .public)")
         }
     }
 

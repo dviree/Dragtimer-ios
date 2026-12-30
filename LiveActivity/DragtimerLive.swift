@@ -85,7 +85,46 @@ struct DragtimerLive: Widget {
     }
 }
 
+private struct DragtimerQuickEntry: TimelineEntry {
+    let date: Date
+}
+private struct DragtimerQuickProvider: TimelineProvider {
+    func placeholder(in context: Context) -> DragtimerQuickEntry { .init(date: .now) }
+    func getSnapshot(in context: Context, completion: @escaping (DragtimerQuickEntry) -> Void) {
+        completion(.init(date: .now))
+    }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<DragtimerQuickEntry>) -> Void) {
+        completion(Timeline(entries: [.init(date: .now)], policy: .never))
+    }
+}
+private struct DragtimerQuickWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "DragtimerQuickWidget", provider: DragtimerQuickProvider()) { _ in
+            if #available(iOS 17.0, *) {
+                quickView.containerBackground(Color(red: 0.10, green: 0.18, blue: 0.17), for: .widget)
+            } else {
+                quickView.padding().background(Color(red: 0.10, green: 0.18, blue: 0.17))
+            }
+        }
+        .configurationDisplayName("Dragtimer")
+        .description("Öppna dagens dragövning.")
+        .supportedFamilies([.systemSmall])
+    }
+    private var quickView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: "timer").foregroundStyle(.mint)
+            Text("Dragtimer").font(.headline).foregroundStyle(.white)
+            Text("Starta övning").font(.caption).foregroundStyle(.white.opacity(0.8))
+            Text("09 · 13 · 19").font(.caption2).foregroundStyle(.mint)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
 @main
 struct DragtimerWidgetBundle: WidgetBundle {
-    var body: some Widget { DragtimerLive() }
+    var body: some Widget {
+        DragtimerLive()
+        DragtimerQuickWidget()
+    }
 }
