@@ -2,6 +2,9 @@ name: Build iPhone IPA
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - scripts/test-live-simulator.sh
+      - .github/workflows/live-smoke.yml
   workflow_dispatch:
 permissions:
   contents: write
