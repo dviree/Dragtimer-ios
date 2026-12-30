@@ -1,3 +1,4 @@
 Payload/
 *.ipa
 .DS_Store
+!downloads/Dragtimer.ipa
