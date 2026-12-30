@@ -36,6 +36,7 @@ struct DragtimerApp: App {
 struct WorkoutScreen: View {
     @ObservedObject var model: WorkoutModel
     @State private var showLiveDiagnostics = false
+    @State private var showResults = false
     private let teal = Color(red: 0.08, green: 0.38, blue: 0.34)
     private let amber = Color(red: 0.64, green: 0.34, blue: 0.12)
     private let ink = Color(red: 0.11, green: 0.18, blue: 0.17)
@@ -62,6 +63,7 @@ struct WorkoutScreen: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
                         Text("Dragtimer").font(.title2.bold()).foregroundStyle(ink)
+                        Button { showResults = true } label: { Label("Resultat", systemImage: "calendar") }.foregroundStyle(teal)
                         Spacer()
                         Button { showLiveDiagnostics = true } label: {
                             Image(systemName: "info.circle")
@@ -161,6 +163,7 @@ struct WorkoutScreen: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .background(background.ignoresSafeArea())
+        .sheet(isPresented: $showResults) { ExerciseResults(model: model) }
         .sheet(isPresented: $showLiveDiagnostics) {
             NavigationStack {
                 List {
@@ -182,5 +185,87 @@ struct WorkoutScreen: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Klar") { showLiveDiagnostics = false } } }
             }
         }
+    }
+}
+
+@MainActor
+struct ExerciseResults: View {
+    @ObservedObject var model: WorkoutModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var weekOffset = 0
+    private let teal = Color(red: 0.30, green: 0.59, blue: 0.63)
+    private var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.firstWeekday = 2
+        return c
+    }
+    private var days: [Date] {
+        let c = calendar
+        let monday = c.dateInterval(of: .weekOfYear, for: Date())!.start
+        return (0..<7).compactMap { c.date(byAdding: .day, value: weekOffset * 7 + $0, to: monday) }
+    }
+    private func count(_ day: Date) -> Int {
+        model.completedPasses.filter { calendar.isDate($0, inSameDayAs: day) }.count
+    }
+    var body: some View {
+        VStack(spacing: 24) {
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 12) {
+                    Image(systemName: "stopwatch").font(.system(size: 48))
+                    Text("TRÄNINGSRESULTAT").font(.title2.bold())
+                }.frame(maxWidth: .infinity).padding(24)
+                Button { dismiss() } label: { Image(systemName: "chevron.left").font(.title2).padding() }
+            }.foregroundStyle(.white).background(teal)
+            Text("MIN DAGLIGA TRÄNING").font(.title2.bold()).foregroundStyle(teal)
+            Text(days.first?.formatted(.dateTime.year()) ?? "").font(.title3).foregroundStyle(teal)
+            Spacer(minLength: 0)
+            HStack(spacing: 5) {
+                Button { weekOffset -= 1 } label: { Image(systemName: "chevron.left").font(.title2) }
+                VStack(spacing: 12) {
+                    HStack(spacing: 4) {
+                        Text("").frame(width: 16)
+                        ForEach(Array(days.enumerated()), id: \.offset) { index, day in
+                            Text(["M","T","O","T","F","L","S"][index]).frame(maxWidth: .infinity)
+                        }
+                    }
+                    ForEach(1...3, id: \.self) { row in
+                        HStack(spacing: 4) {
+                            Text(String(row)).frame(width: 16)
+                            HStack(spacing: 4) {
+                                ForEach(days, id: \.self) { day in
+                                    Circle().fill(count(day) >= row ? teal : .white)
+                                        .overlay(Circle().strokeBorder(teal, lineWidth: 1))
+                                        .frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
+                                        .accessibilityLabel("Pass \(row), \(day.formatted(date: .abbreviated, time: .omitted)), \(count(day) >= row ? "klart" : "ej klart")")
+                                }
+                            }.padding(4).background(teal.opacity(0.30), in: Capsule())
+                        }
+                    }
+                    HStack(spacing: 4) {
+                        Text("").frame(width: 16)
+                        ForEach(days, id: \.self) { day in
+                            VStack(spacing: 4) {
+                                Text(day.formatted(.dateTime.day()))
+                                Text(day.formatted(.dateTime.month(.abbreviated))).font(.caption2)
+                            }.frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+                Button { weekOffset += 1 } label: { Image(systemName: "chevron.right").font(.title2) }
+            }.foregroundStyle(teal).padding(.horizontal, 12)
+            Spacer(minLength: 0)
+            Button {
+                if !model.running {
+                    if model.frame.phase == .done { model.primaryTapped() }
+                    model.primaryTapped()
+                }
+                dismiss()
+            } label: {
+                Text(model.running ? "Till pågående övning" : "Träna nu")
+                    .font(.title3.bold()).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .background(Color(red: 0.83, green: 0.32, blue: 0.55), in: RoundedRectangle(cornerRadius: 16))
+            }.padding(.horizontal, 20).padding(.bottom, 20)
+        }.background(Color.white)
     }
 }

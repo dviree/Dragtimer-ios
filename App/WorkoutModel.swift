@@ -32,6 +32,13 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var remindersSyncing = false
     private let startKey = "workoutStartEpoch"
 
+    @Published private(set) var completedPasses: [Date] = (UserDefaults.standard.array(forKey: "completedPasses") as? [Date]) ?? []
+
+    private func recordPass(_ date: Date) {
+        completedPasses.append(date)
+        UserDefaults.standard.set(completedPasses, forKey: "completedPasses")
+    }
+
     var running: Bool { startDate != nil }
 
     var installedWidgetIDs: [String] {
@@ -175,6 +182,7 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 if activity == nil { startLiveActivity() } else { updateLiveActivity() }
                 return
             }
+            if elapsed >= WorkoutTimeline.duration { recordPass(date.addingTimeInterval(WorkoutTimeline.duration)) }
             UserDefaults.standard.removeObject(forKey: startKey)
             frame = WorkoutTimeline.frame(at: WorkoutTimeline.duration)
         }
@@ -225,6 +233,7 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func finish(completed: Bool) {
         guard running else { return }
+        if completed, let start = startDate { recordPass(start.addingTimeInterval(WorkoutTimeline.duration)) }
         timer?.invalidate()
         timer = nil
         startDate = nil
