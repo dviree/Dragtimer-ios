@@ -7,6 +7,7 @@ xcrun swiftc -swift-version 5 Shared/WorkoutTimeline.swift Tests/TimelineTests.s
 "$work/timeline-tests"
 mkdir -p Generated
 python3 scripts/generate-cues.py Generated/WorkoutCues.wav
+python3 Tests/check-cues.py Generated/WorkoutCues.wav
 python3 scripts/generate-project.py
 xcodebuild -project Dragtimer.xcodeproj -scheme Dragtimer -configuration Release \
   -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$work/derived" \
@@ -18,6 +19,7 @@ mkdir -p Payload
 ditto "$work/derived/Build/Products/Release-iphoneos/Dragtimer.app" "$app"
 extension="$app/PlugIns/DragtimerLive.appex"
 test -x "$extension/DragtimerLive"
+python3 Tests/check-cues.py "$app/WorkoutCues.wav"
 # Verify Xcode has generated the widget registration metadata and packaged it correctly.
 plutil -p "$extension/Info.plist"
 codesign --force --sign - --timestamp=none "$extension"

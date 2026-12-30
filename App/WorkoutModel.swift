@@ -233,13 +233,14 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func finish(completed: Bool) {
         guard running else { return }
-        if completed, let start = startDate { recordPass(start.addingTimeInterval(WorkoutTimeline.duration)) }
+        let end = startDate?.addingTimeInterval(WorkoutTimeline.duration)
+        if completed, let end { recordPass(end) }
         timer?.invalidate()
         timer = nil
         startDate = nil
         UserDefaults.standard.removeObject(forKey: startKey)
         UIApplication.shared.isIdleTimerDisabled = false
-        stopAudio()
+        finishAudio(completed: completed, end: end)
         frame = WorkoutTimeline.frame(at: completed ? WorkoutTimeline.duration : -1)
         let finishingActivities = Activity<WorkoutAttributes>.activities
         activity = nil
@@ -326,7 +327,12 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func startAudio() {
-        guard !muted, let start = startDate,
+        guard !muted, let start = startDate else { return }
+        playAudio(at: max(0, Date().timeIntervalSince(start)))
+    }
+
+    private func playAudio(at offset: TimeInterval) {
+        guard !muted,
               let url = Bundle.main.url(forResource: "WorkoutCues", withExtension: "wav") else { return }
         stopAudio()
         do {
@@ -336,14 +342,44 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
             audioActive = true
             let cuePlayer = try AVAudioPlayer(contentsOf: url)
             cuePlayer.delegate = self
-            cuePlayer.volume = 0.42
+            cuePlayer.volume = 0.8
             cuePlayer.prepareToPlay()
-            cuePlayer.currentTime = min(cuePlayer.duration, max(0, Date().timeIntervalSince(start)))
+            cuePlayer.currentTime = min(cuePlayer.duration, max(0, offset))
             player = cuePlayer
             if !cuePlayer.play() { stopAudio() }
         } catch {
             print("Audio unavailable: \(error)")
             stopAudio()
+        }
+    }
+
+    private func finishAudio(completed: Bool, end: Date?) {
+        speech.stopSpeaking(at: .immediate)
+        guard completed, !muted, let end,
+              Date().timeIntervalSince(end) < 1 else {
+            stopAudio()
+            return
+        }
+
+        // The workout ends at 39 s, but the distinct completion signal lives
+        // after that point in the cue track. Do not cut it off at timer zero.
+        if let cuePlayer = player, cuePlayer.isPlaying {
+            if cuePlayer.currentTime < WorkoutTimeline.duration - 0.1 {
+                cuePlayer.currentTime = WorkoutTimeline.duration
+            }
+        } else {
+            playAudio(at: WorkoutTimeline.duration)
+        }
+
+        // The delegate releases the audio session when playback finishes.
+        // Also bound the cleanup if playback is interrupted or no callback arrives.
+        guard let cuePlayer = player else { return }
+        let cueID = ObjectIdentifier(cuePlayer)
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard let self, !self.running, let current = self.player,
+                  ObjectIdentifier(current) == cueID else { return }
+            self.stopAudio()
         }
     }
 
@@ -366,7 +402,17 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor [weak self] in self?.tick() }
+        let cueID = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.player,
+                  ObjectIdentifier(current) == cueID else { return }
+            if self.running { self.tick() }
+            // tick() can start replacement audio if playback failed.
+            // Never stop a different player or a newer workout.
+            if let current = self.player, ObjectIdentifier(current) == cueID {
+                self.stopAudio()
+            }
+        }
     }
 
     func reminderTapped() {

@@ -7,7 +7,7 @@ Native, fristående iPhone-app för dragövningar. iOS 16.2 och senare.
 - Live Activity med nedräkning på låsskärmen och Dynamic Island (på kompatibla iPhone-modeller). Aktiviteten avslutas direkt när passet avslutas eller avbryts så länge iOS tillåter körning.
 - Vid ljud av eller ett systemavbrott kan iOS pausa appens process. Nedräkningen använder ändå ett absolut slutdatum och visar inte negativ tid. Om iOS suspenderar appen före slutet städas aktiviteten vid nästa öppning. Ingen tyst ljudloop används.
 - Dagliga lokala iOS-påminnelser 09:00, 13:00 och 19:00 med användarens notisbehörighet. De behöver ingen bakgrundsprocess eller server.
-- Inget ljud, ingen timer och ingen bakgrundsuppgift fortsätter avsiktligt efter passet.
+- Vid fullföljt pass spelas en tydlig dubbelsignal vid timer noll. Live Activity och träningstimern avslutas direkt; ljudsessionen stängs när slutsignalen har spelats färdigt (cirka en sekund). Vid avbrott eller ljud av spelas ingen slutsignal.
 
 ## Installera
 
