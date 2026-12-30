@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Build a native unsigned iPhone IPA using Zig and minimal public API stubs."""
+"""Build a native ad-hoc-signed iPhone IPA using Zig and minimal public API stubs."""
 import argparse
 import importlib.util
+import hashlib
+import plistlib
+import struct
 import os
 from pathlib import Path
 import shutil
@@ -31,6 +34,44 @@ SYMBOLS = {
 
 def run(*args):
     subprocess.run([str(x) for x in args], cwd=ROOT, check=True)
+
+
+def verify_signature(binary):
+    """Check that the ad hoc CodeDirectory covers every executable page."""
+    data = binary.read_bytes()
+    assert data[:8] == bytes.fromhex("cffaedfe0c000001")
+    ncmds = struct.unpack_from("<I", data, 16)[0]
+    offset = 32
+    signature = None
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", data, offset)
+        if cmd == 0x1D:
+            start, length = struct.unpack_from("<II", data, offset + 8)
+            assert start + length == len(data)
+            signature = data[start:start + length]
+        offset += size
+    assert signature, "Missing LC_CODE_SIGNATURE"
+    magic, length, count = struct.unpack_from(">III", signature)
+    assert magic == 0xFADE0CC0 and length <= len(signature)
+    for i in range(count):
+        kind, pos = struct.unpack_from(">II", signature, 12 + i * 8)
+        if kind != 0:
+            continue
+        (magic, length, version, flags, hashes, ident, special, pages,
+         limit, hashsize, hashtype, platform, pageshift) = struct.unpack_from(
+            ">9I4B", signature, pos)
+        assert magic == 0xFADE0C02 and flags & 2 and hashtype == 2
+        assert hashsize == 32 and limit == start
+        page_size = 1 << pageshift
+        assert pages == (limit + page_size - 1) // page_size
+        for page in range(pages):
+            expected = hashlib.sha256(
+                data[page * page_size:min((page + 1) * page_size, limit)]).digest()
+            at = pos + hashes + page * hashsize
+            assert signature[at:at + hashsize] == expected
+        print(f"Verified ad hoc SHA-256 signature ({pages} pages)")
+        return
+    raise AssertionError("Missing CodeDirectory")
 
 
 def main():
@@ -72,12 +113,15 @@ def main():
         run(zig, "clang", "-target", "arm64-apple-ios16.0", "-O2",
             "-DCROSS_BUILD", "-c", ROOT / "main.m", "-o", obj)
         binary = app / "Dragtimer"
+        # Empty entitlements are intentional. SideStore supplies the user's
+        # actual team, app identifier, profile, and entitlements when signing.
+        entitlements = work / "Entitlements.plist"
+        entitlements.write_bytes(plistlib.dumps({}))
         run(zig, "build-exe", obj, "-target", "aarch64-ios.16.0",
             f"-femit-bin={binary}", "-fno-compiler-rt", f"-L{libdir}",
-            "--sysroot", sdk, "-O", "ReleaseFast",
+            "--sysroot", sdk, "-O", "ReleaseFast", "--entitlements", entitlements,
             *[f"-l{lib}" for lib in LIBRARIES if lib != "System"])
-        # Mach-O magic and ARM64 CPU type.
-        assert binary.read_bytes()[:8] == bytes.fromhex("cffaedfe0c000001")
+        verify_signature(binary)
         for file in [ROOT / "Info.plist", *ROOT.glob("Icon*.png")]:
             shutil.copy2(file, app)
         output.parent.mkdir(parents=True, exist_ok=True)

@@ -10,7 +10,7 @@ Native, fristående iPhone-app för dragövningar. iOS 16 och senare.
 
 ## Installera
 
-Hämta [Dragtimer.ipa](https://raw.githubusercontent.com/dviree/Dragtimer-ios/main/downloads/Dragtimer.ipa) direkt, eller välj ett senare SDK-bygge från [Releases](../../releases). Den direkta filen är ett korskompilerat ARM64-paket för iPhone. Den är testad för timerlogik och paketstruktur men inte provkörd på en fysisk iPhone. IPA:n måste signeras med en giltig iOS-profil, exempelvis via AltStore eller SideStore.
+Hämta [Dragtimer.ipa](https://raw.githubusercontent.com/dviree/Dragtimer-ios/main/downloads/Dragtimer.ipa) direkt, eller välj ett senare SDK-bygge från [Releases](../../releases). Den direkta filen är ett korskompilerat ARM64-paket för iPhone med en verifierad ad hoc-signatur i binären. Den är testad för timerlogik och paketstruktur men inte provkörd på en fysisk iPhone. IPA:n måste signeras med en giltig iOS-profil, exempelvis via AltStore eller SideStore.
 
 ## Bygga
 
@@ -20,4 +20,4 @@ Testa enbart tiderna med `cc test.c -o /tmp/test-drag && /tmp/test-drag`.
 
 Appen är skriven i Objective-C med UIKit. Interfaces.h är enbart till för korskompilering utan SDK. Mac-bygget använder Apples officiella SDK.
 
-Korskompilera samma källkod på Linux med `python3 -m pip install ziglang==0.13.0` och `python3 scripts/build-cross.py`. Skriptet kör timer-testet och validerar paketet före leverans. Det officiella SDK-bygget i Actions rekommenderas när det är tillgängligt.
+Korskompilera samma källkod på Linux med `python3 -m pip install ziglang==0.13.0` och `python3 scripts/build-cross.py`. Skriptet kör timer-testet, verifierar kodsignaturens SHA-256-hashar och ZIP-paketet före leverans. Det officiella SDK-bygget i Actions rekommenderas när det är tillgängligt.
