@@ -16,31 +16,52 @@ private struct Countdown: View {
     }
 }
 
+// The system-rendered timer must use the current phase's absolute date range.
+private func phaseTint(_ phase: WorkoutPhase) -> Color {
+    switch phase {
+    case .ready, .rest: return Color(red: 1.0, green: 0.34, blue: 0.39)
+    case .pull, .done: return Color(red: 0.30, green: 0.88, blue: 0.42)
+    case .idle: return .mint
+    }
+}
+
+private func phaseCaption(_ phase: WorkoutPhase) -> String {
+    switch phase {
+    case .ready: return "Redo"
+    case .pull: return "Dra"
+    case .rest: return "Vila"
+    case .done: return "Klar"
+    case .idle: return "Redo"
+    }
+}
+
 struct DragtimerLive: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkoutAttributes.self) { context in
+            let tint = phaseTint(context.state.phase)
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label("Dragtimer", systemImage: "timer")
                         .font(.subheadline.weight(.semibold))
                     Spacer()
-                    if context.isStale {
-                        Text("Pass klart").font(.headline)
-                    } else {
-                        Countdown(interval: context.state.sessionInterval, size: 26).frame(width: 84)
+                    if context.state.round > 0 && !context.isStale {
+                        Text("Drag \(context.state.round) av 3").font(.caption)
                     }
                 }
-                if !context.isStale {
+                if context.isStale {
+                    Label("Pass klart", systemImage: "checkmark.circle.fill")
+                        .font(.title3.bold())
+                        .foregroundStyle(phaseTint(.done))
+                } else {
                     HStack {
-                        Text(context.state.phase.title).font(.title3.bold())
-                        if context.state.round > 0 {
-                            Text("· Drag \(context.state.round) av 3").font(.caption)
-                        }
+                        Text(phaseCaption(context.state.phase))
+                            .font(.title2.bold())
                         Spacer()
-                        Countdown(interval: context.state.phaseInterval, size: 20).frame(width: 60)
+                        Countdown(interval: context.state.phaseInterval, size: 34).frame(width: 108)
                     }
-                    ProgressView(timerInterval: context.state.sessionInterval, countsDown: false)
-                        .tint(Color(red: 0.33, green: 0.72, blue: 0.62))
+                    .foregroundStyle(tint)
+                    ProgressView(timerInterval: context.state.phaseInterval, countsDown: false)
+                        .tint(tint)
                 }
             }
             .padding(16)
@@ -48,39 +69,64 @@ struct DragtimerLive: Widget {
             .activitySystemActionForegroundColor(.white)
             .foregroundStyle(.white)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let tint = phaseTint(context.isStale ? .done : context.state.phase)
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Label("Dragtimer", systemImage: "timer")
                         .font(.caption.weight(.semibold))
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Countdown(interval: context.state.sessionInterval, size: 24).frame(width: 66)
+                    if context.isStale {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(tint)
+                    } else {
+                        Countdown(interval: context.state.phaseInterval, size: 25)
+                            .frame(width: 76)
+                            .foregroundStyle(tint)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     if context.isStale {
-                        Text("Pass klart").font(.headline)
+                        Text("Pass klart").font(.headline).foregroundStyle(tint)
                     } else {
                         VStack(spacing: 6) {
                             HStack {
-                                Text(context.state.phase.title).font(.headline)
-                                if context.state.round > 0 {
-                                    Text("Drag \(context.state.round)/3").font(.caption).foregroundStyle(.secondary)
-                                }
+                                Text(phaseCaption(context.state.phase))
+                                    .font(.title3.bold())
+                                    .foregroundStyle(tint)
                                 Spacer()
-                                Countdown(interval: context.state.phaseInterval, size: 20).frame(width: 60)
+                                if context.state.round > 0 {
+                                    Text("Drag \(context.state.round)/3")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
-                            ProgressView(timerInterval: context.state.sessionInterval, countsDown: false).tint(.mint)
+                            ProgressView(timerInterval: context.state.phaseInterval, countsDown: false)
+                                .tint(tint)
                         }
                     }
                 }
             } compactLeading: {
-                Image(systemName: context.isStale ? "checkmark" : "timer").foregroundStyle(.mint)
+                Text(context.isStale ? "Klar" : phaseCaption(context.state.phase))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(tint)
             } compactTrailing: {
-                Countdown(interval: context.state.sessionInterval, size: 15).frame(width: 42)
+                if context.isStale {
+                    Image(systemName: "checkmark").foregroundStyle(tint)
+                } else {
+                    Countdown(interval: context.state.phaseInterval, size: 15)
+                        .frame(width: 42)
+                        .foregroundStyle(tint)
+                }
             } minimal: {
-                Image(systemName: context.isStale ? "checkmark" : "timer").foregroundStyle(.mint)
+                if context.isStale {
+                    Image(systemName: "checkmark").foregroundStyle(tint)
+                } else {
+                    Countdown(interval: context.state.phaseInterval, size: 11)
+                        .frame(width: 32)
+                        .foregroundStyle(tint)
+                }
             }
-            .keylineTint(.mint)
+            .keylineTint(tint)
         }
     }
 }

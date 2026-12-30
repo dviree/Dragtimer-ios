@@ -42,7 +42,13 @@ struct WorkoutScreen: View {
     private let surface = Color(red: 0.89, green: 0.93, blue: 0.90)
     private let background = Color(red: 0.96, green: 0.97, blue: 0.95)
 
-    private var phaseColor: Color { model.frame.phase == .rest ? amber : teal }
+    private var phaseColor: Color {
+        switch model.frame.phase {
+        case .rest, .ready: return Color(red: 0.73, green: 0.13, blue: 0.20)
+        case .pull, .done: return Color(red: 0.08, green: 0.46, blue: 0.22)
+        case .idle: return teal
+        }
+    }
 
     private var primaryTitle: String {
         if model.running { return "Avsluta övningen" }
