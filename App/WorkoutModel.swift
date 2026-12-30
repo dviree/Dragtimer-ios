@@ -1,0 +1,315 @@
+import ActivityKit
+import AVFoundation
+import Foundation
+import SwiftUI
+import UIKit
+import UserNotifications
+
+@MainActor
+final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    @Published private(set) var frame = WorkoutTimeline.frame(at: -1)
+    @Published private(set) var muted = UserDefaults.standard.bool(forKey: "muted")
+    @Published private(set) var reminderText = "09:00 · 13:00 · 19:00"
+    @Published private(set) var remindersDenied = false
+
+    private var startDate: Date?
+    private var timer: Timer?
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var activity: Activity<WorkoutAttributes>?
+    private var liveUpdate: Task<Void, Never>?
+    private var speech = AVSpeechSynthesizer()
+    private var player: AVAudioPlayer?
+    private var audioActive = false
+    private var isBackground = false
+    private var hasRestored = false
+    private var remindersSyncing = false
+    private let startKey = "workoutStartEpoch"
+
+    var running: Bool { startDate != nil }
+
+    func sceneChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            isBackground = false
+            if !hasRestored {
+                hasRestored = true
+                restore()
+            }
+            if running {
+                UIApplication.shared.isIdleTimerDisabled = true
+                beginBackgroundAllowance()
+                scheduleTimer(interval: 0.05)
+                tick()
+                if running && !muted && player?.isPlaying != true { startAudio() }
+            }
+            Task { await refreshReminders(prompt: true) }
+        case .background:
+            isBackground = true
+            UIApplication.shared.isIdleTimerDisabled = false
+            if running {
+                tick()
+                if running { scheduleTimer(interval: 0.1) }
+            }
+        case .inactive:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    func primaryTapped() {
+        if running {
+            finish(completed: false)
+        } else if frame.phase == .done {
+            frame = WorkoutTimeline.frame(at: -1)
+        } else {
+            start()
+        }
+    }
+
+    private func start() {
+        guard !running else { return }
+        let oldActivities = Activity<WorkoutAttributes>.activities
+        Task {
+            for old in oldActivities { await old.end(nil, dismissalPolicy: .immediate) }
+        }
+        let now = Date()
+        startDate = now
+        persistStart(now)
+        frame = WorkoutTimeline.frame(at: 0)
+        UIApplication.shared.isIdleTimerDisabled = true
+        beginBackgroundAllowance()
+        startAudio()
+        announce(frame.phase)
+        startLiveActivity()
+        scheduleTimer(interval: 0.05)
+    }
+
+    func skipPreparation() {
+        guard running, frame.phase == .ready else { return }
+        startDate = Date().addingTimeInterval(-WorkoutTimeline.readyDuration)
+        if let date = startDate { persistStart(date) }
+        startAudio()
+        tick(forceActivity: true)
+    }
+
+    func toggleSound() {
+        muted.toggle()
+        UserDefaults.standard.set(muted, forKey: "muted")
+        if muted { stopAudio() }
+        else if running {
+            startAudio()
+            announce(frame.phase)
+        }
+    }
+
+    private func persistStart(_ date: Date) {
+        UserDefaults.standard.set(date.timeIntervalSince1970, forKey: startKey)
+    }
+
+    private func restore() {
+        let saved = UserDefaults.standard.double(forKey: startKey)
+        let now = Date()
+        if saved > 0 {
+            let date = Date(timeIntervalSince1970: saved)
+            let elapsed = now.timeIntervalSince(date)
+            if elapsed >= 0 && elapsed < WorkoutTimeline.duration {
+                startDate = date
+                frame = WorkoutTimeline.frame(at: elapsed)
+                activity = Activity<WorkoutAttributes>.activities.first
+                if activity == nil { startLiveActivity() } else { updateLiveActivity() }
+                return
+            }
+            UserDefaults.standard.removeObject(forKey: startKey)
+            frame = WorkoutTimeline.frame(at: WorkoutTimeline.duration)
+        }
+        let abandoned = Activity<WorkoutAttributes>.activities
+        Task {
+            for old in abandoned { await old.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
+    private func scheduleTimer(interval: TimeInterval) {
+        timer?.invalidate()
+        guard running else { return }
+        let clock = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        timer = clock
+        RunLoop.main.add(clock, forMode: .common)
+    }
+
+    private func tick(forceActivity: Bool = false) {
+        guard let start = startDate else { return }
+        let next = WorkoutTimeline.frame(at: max(0, Date().timeIntervalSince(start)))
+        if next.phase == .done {
+            finish(completed: true)
+            return
+        }
+        let changed = next.phase != frame.phase || next.round != frame.round
+        frame = next
+        if changed { announce(next.phase) }
+        if changed || forceActivity { updateLiveActivity() }
+    }
+
+    private func beginBackgroundAllowance() {
+        guard running, backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Finish current workout") { [weak self] in
+            // The system can suspend a muted session early. The absolute date
+            // remains authoritative and the Live Activity timer still reaches 0.
+            self?.tick()
+            self?.endBackgroundAllowance()
+        }
+    }
+
+    private func endBackgroundAllowance() {
+        let token = backgroundTask
+        backgroundTask = .invalid
+        if token != .invalid { UIApplication.shared.endBackgroundTask(token) }
+    }
+
+    private func finish(completed: Bool) {
+        guard running else { return }
+        timer?.invalidate()
+        timer = nil
+        startDate = nil
+        UserDefaults.standard.removeObject(forKey: startKey)
+        UIApplication.shared.isIdleTimerDisabled = false
+        stopAudio()
+        frame = WorkoutTimeline.frame(at: completed ? WorkoutTimeline.duration : -1)
+        let finishingActivities = Activity<WorkoutAttributes>.activities
+        activity = nil
+        liveUpdate?.cancel()
+        liveUpdate = nil
+        let token = backgroundTask
+        backgroundTask = .invalid
+        Task {
+            // End the Live Activity before releasing the finite background task.
+            for item in finishingActivities {
+                await item.end(nil, dismissalPolicy: .immediate)
+            }
+            if token != .invalid { UIApplication.shared.endBackgroundTask(token) }
+        }
+    }
+
+    private func activityContent() -> ActivityContent<WorkoutAttributes.ContentState>? {
+        guard let start = startDate else { return nil }
+        let end = start.addingTimeInterval(WorkoutTimeline.duration)
+        let state = WorkoutAttributes.ContentState(
+            started: start, ends: end, phase: frame.phase, round: frame.round,
+            phaseStarted: start.addingTimeInterval(frame.phaseStart),
+            phaseEnds: start.addingTimeInterval(frame.phaseEnd))
+        return ActivityContent(state: state, staleDate: end, relevanceScore: 100)
+    }
+
+    private func startLiveActivity() {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled,
+              let content = activityContent() else { return }
+        do {
+            activity = try Activity.request(attributes: WorkoutAttributes(name: "Dragtimer"),
+                                            content: content, pushType: nil)
+        } catch {
+            // A disabled or system-denied activity must not interrupt training.
+            print("Live Activity unavailable: \(error)")
+        }
+    }
+
+    private func updateLiveActivity() {
+        guard let live = activity, let content = activityContent() else { return }
+        liveUpdate?.cancel()
+        liveUpdate = Task {
+            if !Task.isCancelled { await live.update(content) }
+        }
+    }
+
+    private func startAudio() {
+        guard !muted, let start = startDate,
+              let url = Bundle.main.url(forResource: "WorkoutCues", withExtension: "wav") else { return }
+        stopAudio()
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+            audioActive = true
+            let cuePlayer = try AVAudioPlayer(contentsOf: url)
+            cuePlayer.delegate = self
+            cuePlayer.volume = 0.42
+            cuePlayer.prepareToPlay()
+            cuePlayer.currentTime = min(cuePlayer.duration, max(0, Date().timeIntervalSince(start)))
+            player = cuePlayer
+            if !cuePlayer.play() { stopAudio() }
+        } catch {
+            print("Audio unavailable: \(error)")
+            stopAudio()
+        }
+    }
+
+    private func stopAudio() {
+        speech.stopSpeaking(at: .immediate)
+        player?.stop()
+        player = nil
+        if audioActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            audioActive = false
+        }
+    }
+
+    private func announce(_ phase: WorkoutPhase) {
+        guard !muted, running else { return }
+        speech.stopSpeaking(at: .immediate)
+        let line = AVSpeechUtterance(string: phase.title)
+        line.voice = AVSpeechSynthesisVoice(language: "sv-SE")
+        speech.speak(line)
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in self?.tick() }
+    }
+
+    func reminderTapped() {
+        if remindersDenied {
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        } else {
+            Task { await refreshReminders(prompt: true) }
+        }
+    }
+
+    func refreshReminders(prompt: Bool) async {
+        guard !remindersSyncing else { return }
+        remindersSyncing = true
+        defer { remindersSyncing = false }
+        let center = UNUserNotificationCenter.current()
+        var settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined && prompt {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            settings = await center.notificationSettings()
+        }
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            remindersDenied = false
+            do {
+                for hour in [9, 13, 19] {
+                    var components = DateComponents()
+                    components.hour = hour
+                    components.minute = 0
+                    let content = UNMutableNotificationContent()
+                    content.title = "Dags för Dragtimer"
+                    content.body = "Ta en kort stund för dagens dragövning."
+                    content.sound = .default
+                    let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
+                    let request = UNNotificationRequest(identifier: "daily-workout-\(hour)", content: content, trigger: trigger)
+                    try await center.add(request)
+                }
+                reminderText = "09:00 · 13:00 · 19:00"
+            } catch {
+                reminderText = "Kunde inte schemalägga påminnelser – tryck för att försöka igen"
+            }
+        case .denied:
+            remindersDenied = true
+            reminderText = "Påminnelser av – aktivera i Inställningar"
+        default:
+            remindersDenied = false
+            reminderText = "Aktivera påminnelser 09:00 · 13:00 · 19:00"
+        }
+    }
+}

@@ -1,23 +1,20 @@
 # Dragtimer iOS
 
-Native, fristående iPhone-app för dragövningar. iOS 16 och senare.
+Native, fristående iPhone-app för dragövningar. iOS 16.2 och senare.
 
-- 3 sekunders förberedelse.
-- 3 drag på 10 sekunder och 3 sekunders vila mellan dragen.
-- Cirkulär nedräkning, svensk röst och av/på-knapp för ljud.
-- Starta nu hoppar över förberedelsen. Timern pausas när appen blir inaktiv.
-- Ingen internetanslutning eller inloggning behövs.
+- 3 sekunders förberedelse, tre drag à 10 sekunder och två viloperioder à 3 sekunder.
+- Cirkulär nedräkning, svensk röst och ljudsignaler som fortsätter under passet när skärmen låses.
+- Live Activity med nedräkning på låsskärmen och Dynamic Island (på kompatibla iPhone-modeller). Aktiviteten avslutas direkt när passet avslutas eller avbryts så länge iOS tillåter körning.
+- Vid ljud av eller ett systemavbrott kan iOS pausa appens process. Nedräkningen använder ändå ett absolut slutdatum och visar inte negativ tid. Om iOS suspenderar appen före slutet städas aktiviteten vid nästa öppning. Ingen tyst ljudloop används.
+- Dagliga lokala iOS-påminnelser 09:00, 13:00 och 19:00 med användarens notisbehörighet. De behöver ingen bakgrundsprocess eller server.
+- Inget ljud, ingen timer och ingen bakgrundsuppgift fortsätter avsiktligt efter passet.
 
 ## Installera
 
-Hämta [Dragtimer.ipa](https://raw.githubusercontent.com/dviree/Dragtimer-ios/main/downloads/Dragtimer.ipa) direkt, eller välj ett senare SDK-bygge från [Releases](../../releases). Den direkta filen är ett korskompilerat ARM64-paket för iPhone med en verifierad ad hoc-signatur i binären. Den är testad för timerlogik och paketstruktur men inte provkörd på en fysisk iPhone. IPA:n måste signeras med en giltig iOS-profil, exempelvis via AltStore eller SideStore.
+Hämta den senaste SDK-byggda IPA-filen under [Releases](../../releases). Installera via SideStore och behåll tillägget DragtimerLive när SideStore frågar om app extensions. Tillåt notiser i iOS och kontrollera att Live Activities är aktiverade för Dragtimer.
 
 ## Bygga
 
-Kör `bash build.sh` på en Mac med Xcode och iOS SDK. GitHub Actions testar timerlogiken, bygger appen och publicerar IPA-filen som både byggartefakt och en preliminär release.
+Kör `bash build.sh` på en Mac med Xcode och iOS SDK. GitHub Actions testar timerlogiken, bygger SwiftUI-appen och dess ActivityKit/WidgetKit-tillägg, verifierar båda signaturerna och publicerar IPA-filen.
 
-Testa enbart tiderna med `cc test.c -o /tmp/test-drag && /tmp/test-drag`.
-
-Appen är skriven i Objective-C med UIKit. Interfaces.h är enbart till för korskompilering utan SDK. Mac-bygget använder Apples officiella SDK.
-
-Korskompilera samma källkod på Linux med `python3 -m pip install ziglang==0.13.0` och `python3 scripts/build-cross.py`. Skriptet kör timer-testet, verifierar kodsignaturens SHA-256-hashar och ZIP-paketet före leverans. Det officiella SDK-bygget i Actions rekommenderas när det är tillgängligt.
+Appen använder endast lokala iOS-API:er. Det tidigare nedladdningspaketet under downloads var version 1.0.1 och saknar Live Activity.
