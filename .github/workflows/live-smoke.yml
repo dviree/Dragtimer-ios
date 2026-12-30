@@ -1,0 +1,28 @@
+name: Live Activity simulator smoke test
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'App/**'
+      - 'Shared/**'
+      - 'LiveActivity/**'
+      - 'Info.plist'
+      - 'scripts/generate-project.py'
+      - 'scripts/test-live-simulator.sh'
+      - '.github/workflows/live-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/test-live-simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Dragtimer-LiveActivity-smoke
+          path: smoke/
+          if-no-files-found: warn
