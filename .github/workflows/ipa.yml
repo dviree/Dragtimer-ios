@@ -2,9 +2,12 @@ name: Build iPhone IPA
 on:
   push:
     branches: [main]
+    tags: ['v*']
     paths-ignore:
       - scripts/test-live-simulator.sh
       - .github/workflows/live-smoke.yml
+  release:
+    types: [published]
   workflow_dispatch:
 permissions:
   contents: write
@@ -20,14 +23,20 @@ jobs:
           name: Dragtimer-ipa
           path: Dragtimer.ipa
           if-no-files-found: error
-      - name: Publish downloadable IPA
-        if: github.ref == 'refs/heads/main'
+      - name: Upload, verify and publish IPA
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-release.sh
+      - name: Check that published releases contain an IPA
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="build-${GITHUB_RUN_NUMBER}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" Dragtimer.ipa --clobber
-          else
-            gh release create "$tag" --target "$GITHUB_SHA" --title "Dragtimer build ${GITHUB_RUN_NUMBER}" --notes "Native iPhone-app. IPA-filen måste signeras före installation." --prerelease Dragtimer.ipa
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == false) | select(([.assets[] | select(.name == "Dragtimer.ipa" and .state == "uploaded" and .size > 0)] | length) == 0) | .tag_name' > missing-releases.txt
+          if test -s missing-releases.txt; then
+            echo "Published releases missing Dragtimer.ipa:"
+            cat missing-releases.txt
+            exit 1
           fi
+          echo "Every published release has Dragtimer.ipa."

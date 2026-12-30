@@ -18,3 +18,7 @@ Hämta den senaste SDK-byggda IPA-filen under [Releases](../../releases). Instal
 Kör `bash build.sh` på en Mac med Xcode och iOS SDK. GitHub Actions testar timerlogiken, bygger SwiftUI-appen och dess ActivityKit/WidgetKit-tillägg, verifierar båda signaturerna och publicerar IPA-filen.
 
 Appen använder endast lokala iOS-API:er. Det tidigare nedladdningspaketet under downloads var version 1.0.1 och saknar Live Activity.
+
+## Releaser
+
+Varje automatiskt skapad release börjar som ett utkast. GitHub Actions bygger `Dragtimer.ipa`, laddar upp filen, laddar ned den igen och jämför innehållet innan releasen publiceras. Ett manuellt publicerat release-tag får också ett IPA-bygge. Om en publicering misslyckas läggs den inte ut utan verifierad IPA. Workflowet kontrollerar även att samtliga publicerade releaser innehåller `Dragtimer.ipa`.
