@@ -3,7 +3,7 @@
 Native, fristående iPhone-app för dragövningar. iOS 16.2 och senare.
 
 - 3 sekunders förberedelse, tre drag à 10 sekunder och två viloperioder à 3 sekunder.
-- Cirkulär nedräkning, svensk röst och ljudsignaler som fortsätter under passet när skärmen låses.
+- Cirkulär nedräkning, svensk röst och ljudsignaler som fortsätter under passet när skärmen låses. Appen väljer automatiskt den bästa tillgängliga svenska iOS-rösten (Premium, därefter Förbättrad och Standard) med lugnare tempo och korta naturliga fraser. Ladda vid behov ner en röst av högre kvalitet via iOS hjälpmedelsinställningar; aktuell röst visas i appens informationsvy.
 - Live Activity med nedräkning på låsskärmen och Dynamic Island (på kompatibla iPhone-modeller). Aktiviteten avslutas direkt när passet avslutas eller avbryts så länge iOS tillåter körning.
 - Vid ljud av eller ett systemavbrott kan iOS pausa appens process. Nedräkningen använder ändå ett absolut slutdatum och visar inte negativ tid. Om iOS suspenderar appen före slutet städas aktiviteten vid nästa öppning. Ingen tyst ljudloop används.
 - Dagliga lokala iOS-påminnelser 09:00, 13:00 och 19:00 med användarens notisbehörighet. De behöver ingen bakgrundsprocess eller server.

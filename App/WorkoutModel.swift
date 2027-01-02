@@ -15,6 +15,8 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var liveStatus = "Live Activity"
     @Published private(set) var liveDetail = "Ingen aktivitet har begärts ännu."
     @Published private(set) var liveStatusOK = false
+    @Published private(set) var voiceDetail = "Svenska"
+    @Published private(set) var enhancedVoiceAvailable = false
     private let liveLogger = Logger(subsystem: "se.dviree.dragtimer", category: "LiveActivity")
     private var liveStateObserver: Task<Void, Never>?
     private var diagnosticSmokeStarted = false
@@ -24,7 +26,8 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var activity: Activity<WorkoutAttributes>?
     private var liveUpdate: Task<Void, Never>?
-    private var speech = AVSpeechSynthesizer()
+    private let speech = AVSpeechSynthesizer()
+    private var swedishVoice: AVSpeechSynthesisVoice?
     private var player: AVAudioPlayer?
     private var audioActive = false
     private var isBackground = false
@@ -79,6 +82,7 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         switch phase {
         case .active:
             isBackground = false
+            if !running { refreshSwedishVoice() }
             if !hasRestored {
                 hasRestored = true
                 restore()
@@ -131,6 +135,7 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func start() {
         guard !running else { return }
+        refreshSwedishVoice()
         let oldActivities = Activity<WorkoutAttributes>.activities
         Task {
             for old in oldActivities { await old.end(nil, dismissalPolicy: .immediate) }
@@ -393,11 +398,62 @@ final class WorkoutModel: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    // Select the best installed Swedish voice, not just the compact default.
+    // Re-evaluate on foreground entry and each new workout, so a newly
+    // downloaded voice takes effect automatically.
+    private func refreshSwedishVoice() {
+        let defaultVoice = AVSpeechSynthesisVoice(language: "sv-SE")
+        let defaultID = defaultVoice?.identifier
+        let candidates = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language.lowercased() == "sv-se" || $0.language.lowercased().hasPrefix("sv-")
+        }
+        let best = candidates.sorted { lhs, rhs in
+            if lhs.quality != rhs.quality {
+                return lhs.quality.rawValue > rhs.quality.rawValue
+            }
+            if (lhs.identifier == defaultID) != (rhs.identifier == defaultID) {
+                return lhs.identifier == defaultID
+            }
+            if (lhs.language == "sv-SE") != (rhs.language == "sv-SE") {
+                return lhs.language == "sv-SE"
+            }
+            return lhs.identifier < rhs.identifier
+        }.first ?? defaultVoice
+        swedishVoice = best
+        if let voice = best {
+            enhancedVoiceAvailable = voice.quality.rawValue > AVSpeechSynthesisVoiceQuality.default.rawValue
+            let quality: String
+            switch voice.quality {
+            case .premium: quality = "Premium"
+            case .enhanced: quality = "Förbättrad"
+            default: quality = "Standard"
+            }
+            voiceDetail = "\(voice.name) · \(quality)"
+        } else {
+            enhancedVoiceAvailable = false
+            voiceDetail = "Ingen svensk röst installerad"
+        }
+    }
+
     private func announce(_ phase: WorkoutPhase) {
         guard !muted, running else { return }
+        if swedishVoice == nil { refreshSwedishVoice() }
+        guard let voice = swedishVoice else { return }
+        let words: String
+        switch phase {
+        case .ready: words = "Gör dig redo."
+        case .pull: words = "Dra nu."
+        case .rest: words = "Vila nu."
+        case .idle, .done: return
+        }
         speech.stopSpeaking(at: .immediate)
-        let line = AVSpeechUtterance(string: phase.title)
-        line.voice = AVSpeechSynthesisVoice(language: "sv-SE")
+        let line = AVSpeechUtterance(string: words)
+        line.voice = voice
+        line.rate = AVSpeechUtteranceDefaultSpeechRate * 0.90
+        line.pitchMultiplier = 1.0
+        line.volume = 1.0
+        // Let the short phase beep finish first so the first syllable is clear.
+        line.preUtteranceDelay = 0.18
         speech.speak(line)
     }
 

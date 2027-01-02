@@ -175,6 +175,14 @@ struct WorkoutScreen: View {
                         ForEach(model.installedWidgetIDs, id: \.self) { Text($0).font(.caption) }
                         LabeledContent("App-ID", value: Bundle.main.bundleIdentifier ?? "Okänt")
                     }
+                    Section("Röst") {
+                        LabeledContent("Svensk röst", value: model.voiceDetail)
+                        if !model.enhancedVoiceAvailable {
+                            Text("Hämta en svensk röst med förbättrad kvalitet i Inställningar → Hjälpmedel → VoiceOver → Tal. Dragtimer väljer den automatiskt.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Section {
                         Button("Öppna iOS-inställningar") { model.openAppSettings() }
                     } footer: {
